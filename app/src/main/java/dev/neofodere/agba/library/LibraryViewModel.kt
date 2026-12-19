@@ -10,9 +10,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.neofodere.agba.AgbaApp
+import dev.neofodere.agba.R
 import dev.neofodere.agba.core.Platform
 import dev.neofodere.agba.data.Game
 import dev.neofodere.agba.data.ViewMode
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
@@ -30,6 +33,17 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         private set
     var platform by mutableStateOf<Platform?>(null)
     var query by mutableStateOf("")
+    var recentIds by mutableStateOf(app.library.recentIds())
+        private set
+    var playStats by mutableStateOf(app.library.playStats())
+        private set
+    var recentSort by mutableStateOf(false)
+        private set
+    var fetchingCovers by mutableStateOf(false)
+        private set
+
+    private val _toastMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val toastMessages = _toastMessages.asSharedFlow()
 
     fun refresh() {
         if (scanning) return
@@ -38,10 +52,70 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             try {
                 hasDirectories = app.library.hasDirectories()
                 games = app.library.scan()
+                recentIds = app.library.recentIds()
+                playStats = app.library.playStats()
+                fetchMissingCovers(auto = true)
             } finally {
                 scanning = false
             }
         }
+    }
+
+    fun reloadStats() {
+        recentIds = app.library.recentIds()
+        playStats = app.library.playStats()
+    }
+
+    fun fetchMissingCovers(auto: Boolean = false) {
+        if (fetchingCovers) return
+        if (games.isEmpty()) {
+            if (!auto) _toastMessages.tryEmit(app.getString(R.string.no_games))
+            return
+        }
+        viewModelScope.launch {
+            fetchingCovers = true
+            try {
+                val result = app.library.fetchMissingCovers(games)
+                if (result.downloaded > 0) {
+                    coverRevision++
+                }
+                if (!auto || result.downloaded > 0) {
+                    val message = when {
+                        result.downloaded > 0 ->
+                            app.getString(R.string.covers_fetched_n, result.downloaded)
+                        result.missingCount == 0 ->
+                            app.getString(R.string.covers_all_present)
+                        result.networkFailures > 0 && result.networkFailures == result.missingCount ->
+                            app.getString(R.string.covers_network_failed)
+                        else ->
+                            app.getString(R.string.covers_none_matched)
+                    }
+                    _toastMessages.tryEmit(message)
+                }
+            } finally {
+                fetchingCovers = false
+            }
+        }
+    }
+
+    val settings get() = app.settings
+
+    fun saveLinkSettings(mode: String, host: String, port: Int, roomCode: String, localGameId: String? = settings.linkLocalGameId) {
+        settings.linkMode = mode
+        settings.linkHost = host.trim()
+        settings.linkPort = port
+        settings.linkRoomCode = roomCode
+        settings.linkLocalGameId = localGameId
+    }
+
+    fun markPlayed(game: Game) {
+        app.library.recordPlayed(game.id)
+        recentIds = app.library.recentIds()
+        playStats = app.library.playStats()
+    }
+
+    fun toggleSort() {
+        recentSort = !recentSort
     }
 
     fun toggleViewMode() {

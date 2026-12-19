@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -12,11 +13,15 @@
 #include <mgba/core/core.h>
 #include <mgba/core/interface.h>
 #include <mgba/core/rewind.h>
+#include <mgba/core/timing.h>
 #include <mgba/gba/interface.h>
 #include <mgba-util/audio-buffer.h>
 #include <mgba-util/audio-resampler.h>
 
 #include "AudioOutput.h"
+#include "LocalLinkDriver.h"
+
+class LinkTransport;
 
 struct CheatEntry {
     std::string name;
@@ -41,6 +46,9 @@ public:
 
     void setOption(const std::string& key, const std::string& value);
     int load(int romFd, int patchFd, const std::string& savePath);
+    int loadLocal(int romFd1, int patchFd1, const std::string& savePath1,
+                  int romFd2, int patchFd2, const std::string& savePath2);
+    int loadPlayer2(int romFd, int patchFd, const std::string& savePath);
     void start();
     void shutdown();
 
@@ -49,6 +57,10 @@ public:
     void setPaused(bool paused);
     bool isPaused() const;
     void reset();
+
+    void setActivePlayer(int slot);
+    int activePlayerSlot() const;
+    bool hasSecondPlayer() const;
 
     void setKeys(uint32_t keys);
     void setFastForward(bool enabled);
@@ -60,8 +72,10 @@ public:
 
     bool saveState(const std::string& path);
     bool loadState(const std::string& path);
+    bool loadSaveFile(const std::string& path);
     void applyCheats(const std::vector<CheatEntry>& cheats);
     void applyGbPalette(const std::string& name);
+    bool queueEReaderCard(const std::vector<uint8_t>& data);
 
     int readFrame(uint8_t* dst, size_t capacity, bool force);
 
@@ -74,14 +88,25 @@ private:
 
     void loop();
     void runOneFrame(bool rewinding);
+    void runLinkedFrame();
+    uint32_t stepCoreSlice(struct mCore* target, struct mTimingEvent* sliceEvent, int32_t maxCycles);
     void publishFrame();
     void pushAudio(bool silent);
-    void pace(bool fastForward);
-    void configureCore();
-    void attachPeripherals();
+    void pace(bool fastForward, bool isRewinding);
+    void stopWorkerAndJoinLocked();
+    void startWorkerLocked(bool startPaused = false);
+    void shutdownLocked();
+    int loadSingleCore(int romFd, int patchFd, const std::string& savePath,
+                       std::vector<mColor>& vbuf, struct mCore** outCore);
+    void unloadSingleCore(struct mCore*& target);
+    void configureCore(struct mCore* target);
+    void attachPeripherals(struct mCore* target, bool isPrimary);
+    void applyGbPaletteLocked(const std::string& name);
+    struct mCore* activeCore() const;
     int intOption(const char* key, int fallback) const;
     std::string stringOption(const char* key) const;
 
+    static void onSliceInterrupt(struct mTiming* timing, void* context, uint32_t cyclesLate);
     static void onRumble(struct mRumbleIntegrator* integrator, float level);
     static void onRotationSample(struct mRotationSource* source);
     static int32_t onTiltX(struct mRotationSource* source);
@@ -91,16 +116,22 @@ private:
     static uint8_t onLuxRead(struct GBALuminanceSource* source);
 
     struct mCore* core = nullptr;
+    struct mCore* core2 = nullptr;
+    std::unique_ptr<LocalLinkDriver> localLink;
+    LinkTransport* remoteLink = nullptr;
     std::map<std::string, std::string> options;
 
-    std::mutex coreMutex;
+    mutable std::mutex lifecycleMutex;
+    mutable std::mutex coreMutex;
     mutable std::mutex controlMutex;
+    mutable std::mutex audioMutex;
     std::condition_variable controlCv;
     std::thread worker;
     bool quit = false;
     bool paused = true;
     bool started = false;
 
+    std::atomic<int> activePlayer{0};
     std::atomic<uint32_t> keys{0};
     std::atomic<bool> fastForward{false};
     std::atomic<bool> rewinding{false};
@@ -113,6 +144,7 @@ private:
     std::atomic<float> rumble{0.f};
 
     std::vector<mColor> videoBuffer;
+    std::vector<mColor> videoBuffer2;
     std::vector<uint8_t> frontBuffer;
     std::mutex frameMutex;
     unsigned frameWidth = 0;
@@ -134,7 +166,13 @@ private:
     struct mRumbleIntegrator rumbleIntegrator;
     struct mRotationSource rotationSource;
     struct GBALuminanceSource luminanceSource;
+    struct mRumbleIntegrator rumbleIntegrator2;
+    struct mRotationSource rotationSource2;
+    struct GBALuminanceSource luminanceSource2;
+
+    struct mTimingEvent sliceEvent0{};
+    struct mTimingEvent sliceEvent1{};
 
     int64_t nextFrameNanos = 0;
-    bool resyncClock = true;
+    std::atomic<bool> resyncClock{true};
 };

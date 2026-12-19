@@ -13,12 +13,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -30,11 +29,10 @@ import dev.neofodere.agba.R
 
 @Composable
 fun headerContainerColor() =
-    if (LocalDarkTheme.current) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primary
+    if (LocalDarkTheme.current) DarkBg else MaterialTheme.colorScheme.surface
 
 @Composable
-fun headerContentColor() =
-    if (LocalDarkTheme.current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary
+fun headerContentColor() = MaterialTheme.colorScheme.onBackground
 
 @Composable
 fun AgbaHeader(
@@ -55,7 +53,7 @@ fun AgbaHeader(
                         Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back))
                     }
                 } else {
-                    Spacer(Modifier.width(20.dp))
+                    Spacer(Modifier.width(16.dp))
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (titleContent != null) {
@@ -66,6 +64,7 @@ fun AgbaHeader(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }

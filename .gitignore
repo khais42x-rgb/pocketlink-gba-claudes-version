@@ -12,3 +12,15 @@
 /local.properties
 *.jks
 *.keystore
+
+# Emulator / local artifacts
+*.gba
+*.gbc
+*.nds
+*.sav
+*.sgm
+*.state*
+local.properties
+.gradle/
+captures/
+*.log

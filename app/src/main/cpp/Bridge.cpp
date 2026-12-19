@@ -33,6 +33,30 @@ JNIEXPORT jint JNICALL BRIDGE(load)(JNIEnv* env, jobject, jint romFd, jint patch
     return Emulator::instance().load(romFd, patchFd, toString(env, savePath));
 }
 
+JNIEXPORT jint JNICALL BRIDGE(loadLocal)(JNIEnv* env, jobject,
+                                          jint romFd1, jint patchFd1, jstring savePath1,
+                                          jint romFd2, jint patchFd2, jstring savePath2) {
+    return Emulator::instance().loadLocal(
+        romFd1, patchFd1, toString(env, savePath1),
+        romFd2, patchFd2, toString(env, savePath2));
+}
+
+JNIEXPORT jint JNICALL BRIDGE(loadPlayer2)(JNIEnv* env, jobject, jint romFd, jint patchFd, jstring savePath) {
+    return Emulator::instance().loadPlayer2(romFd, patchFd, toString(env, savePath));
+}
+
+JNIEXPORT void JNICALL BRIDGE(setActivePlayer)(JNIEnv*, jobject, jint slot) {
+    Emulator::instance().setActivePlayer(slot);
+}
+
+JNIEXPORT jint JNICALL BRIDGE(activePlayer)(JNIEnv*, jobject) {
+    return Emulator::instance().activePlayerSlot();
+}
+
+JNIEXPORT jboolean JNICALL BRIDGE(hasSecondPlayer)(JNIEnv*, jobject) {
+    return Emulator::instance().hasSecondPlayer() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL BRIDGE(start)(JNIEnv*, jobject) {
     Emulator::instance().start();
 }
@@ -93,6 +117,10 @@ JNIEXPORT jboolean JNICALL BRIDGE(loadState)(JNIEnv* env, jobject, jstring path)
     return Emulator::instance().loadState(toString(env, path)) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL BRIDGE(loadSaveFile)(JNIEnv* env, jobject, jstring path) {
+    return Emulator::instance().loadSaveFile(toString(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL BRIDGE(setCheats)(JNIEnv* env, jobject, jobjectArray names, jobjectArray codes,
                                          jbooleanArray enabled) {
     std::vector<CheatEntry> entries;
@@ -107,6 +135,16 @@ JNIEXPORT void JNICALL BRIDGE(setCheats)(JNIEnv* env, jobject, jobjectArray name
     }
     env->ReleaseBooleanArrayElements(enabled, flags, JNI_ABORT);
     Emulator::instance().applyCheats(entries);
+}
+
+JNIEXPORT jboolean JNICALL BRIDGE(queueEReaderCard)(JNIEnv* env, jobject, jbyteArray data) {
+    if (!data) return JNI_FALSE;
+    const jsize size = env->GetArrayLength(data);
+    if (size <= 0) return JNI_FALSE;
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    env->GetByteArrayRegion(data, 0, size, reinterpret_cast<jbyte*>(bytes.data()));
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    return Emulator::instance().queueEReaderCard(bytes) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL BRIDGE(setGbPalette)(JNIEnv* env, jobject, jstring name) {

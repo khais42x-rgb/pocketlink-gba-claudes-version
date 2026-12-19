@@ -10,6 +10,8 @@ class StateStore(context: Context) {
 
     fun saveFile(gameId: String): File = File(savesDir, "$gameId.sav")
 
+    fun p2SaveFile(gameId: String): File = File(savesDir, "${gameId}_p2.sav")
+
     private fun gameStates(gameId: String): File = File(statesDir, gameId).apply { mkdirs() }
 
     fun slotFile(gameId: String, slot: Int): File = File(gameStates(gameId), "slot$slot.ss")

@@ -8,34 +8,45 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +57,10 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.neofodere.agba.BaseActivity
+import dev.neofodere.agba.BuildConfig
 import dev.neofodere.agba.R
 import dev.neofodere.agba.app
 import dev.neofodere.agba.core.NativeCore
@@ -62,6 +75,10 @@ import dev.neofodere.agba.data.ThemeMode
 import dev.neofodere.agba.data.VideoFilter
 import dev.neofodere.agba.ui.AgbaHeader
 import dev.neofodere.agba.ui.AgbaTheme
+import dev.neofodere.agba.ui.BottomHintBar
+import dev.neofodere.agba.ui.containerColor
+import dev.neofodere.agba.ui.iconBadgeContainerColor
+import dev.neofodere.agba.ui.iconBadgeContentColor
 import java.io.File
 
 class SettingsActivity : BaseActivity() {
@@ -151,21 +168,19 @@ class SettingsActivity : BaseActivity() {
             Intent(context, SettingsActivity::class.java).apply { page?.let { putExtra(EXTRA_PAGE, it.name) } }
     }
 
-    private fun versionName(): String {
-        val name = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
-        return "v$name (${getString(R.string.build_number)})"
-    }
+    private fun versionName(): String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
 }
 
-enum class Page(@StringRes val title: Int, @StringRes val summary: Int) {
-    APPEARANCE(R.string.appearance, R.string.appearance_summary),
-    ROM_FOLDERS(R.string.rom_folders, R.string.rom_summary),
-    VIDEO(R.string.video, R.string.video_summary),
-    AUDIO(R.string.audio, R.string.audio_summary),
-    EMULATION(R.string.emulation, R.string.emulation_summary),
-    BIOS(R.string.bios, R.string.bios_summary),
-    TOUCH(R.string.touch_controls, R.string.touch_summary),
-    GAMEPAD(R.string.gamepad_sensors, R.string.gamepad_summary),
+enum class Page(@StringRes val title: Int, @StringRes val summary: Int, @DrawableRes val icon: Int) {
+    APPEARANCE(R.string.appearance, R.string.appearance_summary, R.drawable.ic_palette),
+    ROM_FOLDERS(R.string.rom_folders, R.string.rom_summary, R.drawable.ic_folder),
+    VIDEO(R.string.video, R.string.video_summary, R.drawable.ic_video),
+    AUDIO(R.string.audio, R.string.audio_summary, R.drawable.ic_audio),
+    EMULATION(R.string.emulation, R.string.emulation_summary, R.drawable.ic_chip),
+    BIOS(R.string.bios, R.string.bios_summary, R.drawable.ic_chip),
+    TOUCH(R.string.touch_controls, R.string.touch_summary, R.drawable.ic_touch),
+    GAMEPAD(R.string.gamepad_sensors, R.string.gamepad_summary, R.drawable.ic_gamepad),
+    MULTIPLAYER(R.string.multiplayer, R.string.multiplayer_summary, R.drawable.ic_link),
 }
 
 private val BIOS_FILES = listOf(
@@ -202,8 +217,15 @@ private fun SettingsScreen(
                 onBack = { if (page != null) page = null else onBack() },
             )
         },
+        bottomBar = { BottomHintBar() },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 12.dp),
+        ) {
             when (page) {
                 null -> HomePage(versionName, onOpen = { page = it }, onAbout = { showAbout = true })
                 Page.APPEARANCE -> AppearancePage(settings, onLanguageChanged)
@@ -214,6 +236,7 @@ private fun SettingsScreen(
                 Page.BIOS -> BiosPage(settings, revision, onPickBios, onClearBios)
                 Page.TOUCH -> TouchPage(settings)
                 Page.GAMEPAD -> GamepadPage(settings, onRemap = { showRemap = true })
+                Page.MULTIPLAYER -> MultiplayerSettingsPage(settings)
             }
         }
     }
@@ -226,34 +249,113 @@ private fun SettingsScreen(
     }
 }
 
+private data class SettingsTile(
+    val title: String,
+    val summary: String,
+    @DrawableRes val icon: Int,
+    val onClick: () -> Unit,
+)
+
 @Composable
 private fun HomePage(versionName: String, onOpen: (Page) -> Unit, onAbout: () -> Unit) {
-    Page.entries.forEach { entry ->
-        SettingsCard {
-            CategoryRow(stringResource(entry.title), stringResource(entry.summary)) { onOpen(entry) }
+    val tiles = Page.entries.map { entry ->
+        SettingsTile(
+            title = stringResource(entry.title),
+            summary = stringResource(entry.summary),
+            icon = entry.icon,
+            onClick = { onOpen(entry) },
+        )
+    } + SettingsTile(
+        title = stringResource(R.string.app_version),
+        summary = versionName,
+        icon = R.drawable.ic_chip,
+        onClick = onAbout,
+    )
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
+        val columns = if (maxWidth >= 360.dp) 2 else 1
+        val rows = tiles.chunked(columns)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            rows.forEach { rowTiles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    rowTiles.forEach { tile ->
+                        SettingsGridCard(
+                            tile = tile,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                    if (rowTiles.size < columns) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
         }
-    }
-    SettingsCard {
-        CategoryRow(stringResource(R.string.about), stringResource(R.string.about_summary) + " · " + versionName, onAbout)
     }
 }
 
 @Composable
-private fun CategoryRow(title: String, summary: String, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+private fun SettingsGridCard(tile: SettingsTile, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = tile.onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor(),
+        modifier = modifier
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp)),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconBadgeContainerColor()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(tile.icon),
+                    contentDescription = null,
+                    tint = iconBadgeContentColor(),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = tile.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = tile.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
         }
-        Icon(
-            painter = painterResource(R.drawable.ic_chevron),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
@@ -469,6 +571,136 @@ private fun GamepadPage(settings: Settings, onRemap: () -> Unit) {
             set = { settings.lightSensor = it },
         )
         SliderRow(stringResource(R.string.solar_level), 0..10, get = { settings.solarLevel }, set = { settings.solarLevel = it })
+    }
+}
+
+@Composable
+private fun MultiplayerSettingsPage(settings: Settings) {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(settings.linkMode) }
+    var host by remember { mutableStateOf(settings.linkHost) }
+    var portText by remember { mutableStateOf(settings.linkPort.toString()) }
+    var roomCode by remember { mutableStateOf(settings.linkRoomCode) }
+    var localGameId by remember { mutableStateOf(settings.linkLocalGameId) }
+    var pickingP2 by remember { mutableStateOf(false) }
+
+    val gbaGames = remember { context.app.library.cachedGames().filter { it.platform == Platform.GBA } }
+    val selectedP2 = remember(localGameId, gbaGames) { gbaGames.firstOrNull { it.id == localGameId } }
+
+    SettingsCard {
+        ChoiceRow(
+            stringResource(R.string.multiplayer),
+            listOf(
+                stringResource(R.string.off) to "OFF",
+                stringResource(R.string.link_local) to "LOCAL",
+                stringResource(R.string.link_remote) to "REMOTE",
+                stringResource(R.string.online_room) to "ONLINE",
+            ),
+            { mode },
+            {
+                mode = it
+                settings.linkMode = it
+            },
+        )
+    }
+
+    if (mode == "LOCAL") {
+        SettingsCard {
+            SettingRow(
+                title = stringResource(R.string.player_2_rom),
+                subtitle = selectedP2?.title ?: stringResource(R.string.same_as_player_1),
+                onClick = { pickingP2 = true },
+            )
+        }
+        NoteText(stringResource(R.string.local_link_notice))
+    }
+
+    if (mode == "REMOTE" || mode == "ONLINE") {
+        SettingsCard {
+            OutlinedTextField(
+                value = host,
+                onValueChange = {
+                    host = it
+                    settings.linkHost = it.trim()
+                },
+                label = { Text(stringResource(R.string.server_address)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            OutlinedTextField(
+                value = portText,
+                onValueChange = { input ->
+                    val clean = input.filter(Char::isDigit).take(5)
+                    portText = clean
+                    clean.toIntOrNull()?.takeIf { it in 1..65535 }?.let { settings.linkPort = it }
+                },
+                label = { Text("UDP port") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            OutlinedTextField(
+                value = roomCode,
+                onValueChange = { input ->
+                    val clean = input.uppercase().filter(Char::isLetterOrDigit).take(6)
+                    roomCode = clean
+                    settings.linkRoomCode = clean
+                },
+                label = { Text(stringResource(R.string.room_code)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+
+    NoteText(stringResource(R.string.applies_next_game))
+
+    if (pickingP2) {
+        AlertDialog(
+            onDismissRequest = { pickingP2 = false },
+            title = { Text(stringResource(R.string.player_2_rom)) },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                localGameId = null
+                                settings.linkLocalGameId = null
+                                pickingP2 = false
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = localGameId == null, onClick = null)
+                        Text(stringResource(R.string.same_as_player_1), modifier = Modifier.padding(start = 10.dp))
+                    }
+                    gbaGames.forEach { candidate ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    localGameId = candidate.id
+                                    settings.linkLocalGameId = candidate.id
+                                    pickingP2 = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = localGameId == candidate.id, onClick = null)
+                            Text(
+                                candidate.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 10.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickingP2 = false }) { Text(stringResource(R.string.close)) }
+            },
+        )
     }
 }
 

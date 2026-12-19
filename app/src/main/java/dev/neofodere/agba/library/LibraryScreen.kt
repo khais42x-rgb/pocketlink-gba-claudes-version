@@ -1,7 +1,9 @@
 package dev.neofodere.agba.library
 
 import android.graphics.Bitmap
+import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -16,30 +18,38 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -48,23 +58,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.neofodere.agba.R
 import dev.neofodere.agba.core.Platform
 import dev.neofodere.agba.data.Game
+import dev.neofodere.agba.data.PlayStats
 import dev.neofodere.agba.data.ViewMode
+import dev.neofodere.agba.ui.AccentGreen
 import dev.neofodere.agba.ui.AgbaHeader
 import dev.neofodere.agba.ui.ConsoleCover
 import dev.neofodere.agba.ui.containerColor
+import dev.neofodere.agba.ui.iconBadgeContainerColor
+import dev.neofodere.agba.ui.iconBadgeContentColor
+import dev.neofodere.agba.ui.pillContainerColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -77,18 +98,45 @@ fun LibraryScreen(
     onPickCover: (Game) -> Unit,
     onShortcut: (Game) -> Unit,
     onCheats: (Game) -> Unit,
+    onImportSave: (Game) -> Unit,
+    onExportSave: (Game) -> Unit,
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.toastMessages.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     var searching by remember { mutableStateOf(false) }
+    var showMultiplayer by remember { mutableStateOf(false) }
     var actionGame by remember { mutableStateOf<Game?>(null) }
     var renameGame by remember { mutableStateOf<Game?>(null) }
-    val visible = remember(viewModel.games, viewModel.platform, viewModel.query) {
+
+    val matchingGames = remember(viewModel.games, viewModel.platform, viewModel.query) {
         viewModel.games.filter {
             (viewModel.platform == null || it.platform == viewModel.platform) &&
                 (viewModel.query.isBlank() || it.title.contains(viewModel.query, ignoreCase = true))
         }
     }
+    val visible = remember(matchingGames, viewModel.recentSort, viewModel.recentIds) {
+        if (viewModel.recentSort) {
+            matchingGames.sortedBy { game -> viewModel.recentIds.indexOf(game.id).let { if (it < 0) Int.MAX_VALUE else it } }
+        } else {
+            matchingGames.sortedBy { it.title.lowercase() }
+        }
+    }
+    val recentGames = remember(viewModel.games, viewModel.recentIds, viewModel.platform, viewModel.query) {
+        val byId = viewModel.games.associateBy { it.id }
+        viewModel.recentIds.mapNotNull(byId::get).filter {
+            (viewModel.platform == null || it.platform == viewModel.platform) &&
+                (viewModel.query.isBlank() || it.title.contains(viewModel.query, ignoreCase = true))
+        }.take(12)
+    }
+    val play: (Game) -> Unit = { game -> viewModel.markPlayed(game); onPlay(game) }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             AgbaHeader(
                 title = stringResource(R.string.app_name),
@@ -108,9 +156,74 @@ fun LibraryScreen(
                         )
                     }
                 } else {
-                    null
+                    {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.Black),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                            Text(
+                                text = buildAnnotatedString {
+                                    append("PocketLink ")
+                                    withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) {
+                                        append("GBA")
+                                    }
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 },
                 actions = {
+                    val linkActive = viewModel.settings.linkMode != "OFF"
+                    Surface(
+                        onClick = { showMultiplayer = true },
+                        shape = RoundedCornerShape(50),
+                        color = if (linkActive) iconBadgeContainerColor() else pillContainerColor(),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .border(
+                                1.dp,
+                                if (linkActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant,
+                                RoundedCornerShape(50),
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_link),
+                                contentDescription = null,
+                                tint = if (linkActive) iconBadgeContentColor() else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.multiplayer),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                     IconButton(onClick = {
                         searching = !searching
                         if (!searching) viewModel.query = ""
@@ -128,11 +241,11 @@ fun LibraryScreen(
                             contentDescription = stringResource(R.string.switch_view),
                         )
                     }
-                    IconButton(onClick = { viewModel.refresh() }) {
-                        Icon(painter = painterResource(R.drawable.ic_refresh), contentDescription = stringResource(R.string.rescan))
-                    }
                     IconButton(onClick = onOpenSettings) {
-                        Icon(painter = painterResource(R.drawable.ic_settings), contentDescription = stringResource(R.string.settings))
+                        Icon(
+                            painter = painterResource(R.drawable.ic_settings),
+                            contentDescription = stringResource(R.string.settings),
+                        )
                     }
                 },
             )
@@ -140,8 +253,72 @@ fun LibraryScreen(
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             PlatformTabs(viewModel.platform) { viewModel.platform = it }
-            if (viewModel.scanning) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (viewModel.scanning || viewModel.fetchingCovers) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (recentGames.isNotEmpty() && !searching) {
+                Text(
+                    text = stringResource(R.string.continue_playing),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 8.dp),
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(recentGames, key = { "recent-${it.id}" }) { game ->
+                        val stats = viewModel.playStats[game.id]
+                        ContinuePlayingCard(
+                            game = game,
+                            stats = stats,
+                            viewModel = viewModel,
+                            onClick = { play(game) },
+                            onLongPress = { actionGame = game },
+                        )
+                    }
+                }
+            }
+            if (viewModel.hasDirectories && visible.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.all_games),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    SortPill(
+                        label = if (!viewModel.recentSort) "${stringResource(R.string.sort_az)} ↑" else stringResource(R.string.sort_az),
+                        selected = !viewModel.recentSort,
+                        onClick = { if (viewModel.recentSort) viewModel.toggleSort() },
+                    )
+                    SortPill(
+                        label = stringResource(R.string.sort_recent),
+                        selected = viewModel.recentSort,
+                        onClick = { if (!viewModel.recentSort) viewModel.toggleSort() },
+                    )
+                    SortPill(
+                        label = stringResource(if (viewModel.fetchingCovers) R.string.fetching_covers else R.string.fetch_covers),
+                        selected = false,
+                        enabled = !viewModel.fetchingCovers,
+                        onClick = { viewModel.fetchMissingCovers(auto = false) },
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.games_count, visible.size),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, bottom = 4.dp),
+                )
             }
             when {
                 !viewModel.hasDirectories -> EmptyState(
@@ -154,8 +331,22 @@ fun LibraryScreen(
                     actionLabel = stringResource(R.string.rescan),
                     onAction = { viewModel.refresh() },
                 )
-                viewModel.viewMode == ViewMode.COVERS -> CoverGrid(visible, viewModel, onPlay) { actionGame = it }
-                else -> GameList(visible, viewModel, onPlay) { actionGame = it }
+                viewModel.viewMode == ViewMode.COVERS -> CoverGrid(
+                    games = visible,
+                    playStats = viewModel.playStats,
+                    viewModel = viewModel,
+                    onPlay = play,
+                    onLongPress = { actionGame = it },
+                    modifier = Modifier.weight(1f).navigationBarsPadding(),
+                )
+                else -> GameList(
+                    games = visible,
+                    playStats = viewModel.playStats,
+                    viewModel = viewModel,
+                    onPlay = play,
+                    onOptions = { actionGame = it },
+                    modifier = Modifier.weight(1f).navigationBarsPadding(),
+                )
             }
         }
     }
@@ -165,12 +356,14 @@ fun LibraryScreen(
             game = game,
             hasCover = viewModel.hasCover(game),
             onDismiss = { actionGame = null },
-            onPlay = { actionGame = null; onPlay(game) },
+            onPlay = { actionGame = null; viewModel.markPlayed(game); onPlay(game) },
             onPickCover = { actionGame = null; onPickCover(game) },
             onRename = { actionGame = null; renameGame = game },
             onRemoveCover = { actionGame = null; viewModel.removeCover(game) },
             onShortcut = { actionGame = null; onShortcut(game) },
             onCheats = { actionGame = null; onCheats(game) },
+            onImportSave = { actionGame = null; onImportSave(game) },
+            onExportSave = { actionGame = null; onExportSave(game) },
         )
     }
 
@@ -182,46 +375,343 @@ fun LibraryScreen(
             onConfirm = { viewModel.rename(game, it); renameGame = null },
         )
     }
+
+    if (showMultiplayer) {
+        MultiplayerDialog(viewModel, onDismiss = { showMultiplayer = false })
+    }
+}
+
+@Composable
+private fun ContinuePlayingCard(
+    game: Game,
+    stats: PlayStats?,
+    viewModel: LibraryViewModel,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(124.dp)
+            .pointerInput(game.id) {
+                detectTapGestures(onTap = { onClick() }, onLongPress = { onLongPress() })
+            },
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(124.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(15.dp)),
+        ) {
+            GameArt(game, viewModel, Modifier.fillMaxSize())
+            PlatformPill(
+                label = game.platform.shortLabel,
+                modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
+                        ),
+                    ),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = game.title,
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_play),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
+        }
+        Text(
+            text = formatLastPlayed(stats?.lastPlayedMs ?: 0L),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PlatformPill(label: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.65f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+private fun SortPill(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        color = if (selected) AccentGreen else pillContainerColor(),
+    ) {
+        Text(
+            text = label,
+            color = if (selected) Color(0xFF052E16) else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        )
+    }
+}
+
+@Composable
+private fun MultiplayerDialog(viewModel: LibraryViewModel, onDismiss: () -> Unit) {
+    var mode by remember { mutableStateOf(viewModel.settings.linkMode) }
+    var host by remember { mutableStateOf(viewModel.settings.linkHost) }
+    var port by remember { mutableStateOf(viewModel.settings.linkPort.toString()) }
+    var roomCode by remember { mutableStateOf(viewModel.settings.linkRoomCode) }
+    var localGameId by remember { mutableStateOf(viewModel.settings.linkLocalGameId) }
+    var pickingP2 by remember { mutableStateOf(false) }
+
+    val gbaGames = remember(viewModel.games) { viewModel.games.filter { it.platform == Platform.GBA } }
+    val selectedP2 = remember(localGameId, gbaGames) { gbaGames.firstOrNull { it.id == localGameId } }
+    val validPort = port.toIntOrNull()?.let { it in 1..65535 } == true
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.multiplayer), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { mode = "OFF" },
+                ) {
+                    RadioButton(selected = mode == "OFF", onClick = { mode = "OFF" })
+                    Text(stringResource(R.string.off))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { mode = "LOCAL" },
+                ) {
+                    RadioButton(selected = mode == "LOCAL", onClick = { mode = "LOCAL" })
+                    Column {
+                        Text(stringResource(R.string.link_local), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            stringResource(R.string.local_link_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { mode = "REMOTE" },
+                ) {
+                    RadioButton(selected = mode == "REMOTE", onClick = { mode = "REMOTE" })
+                    Text(stringResource(R.string.link_remote))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { mode = "ONLINE" },
+                ) {
+                    RadioButton(selected = mode == "ONLINE", onClick = { mode = "ONLINE" })
+                    Text(stringResource(R.string.online_room))
+                }
+
+                if (mode == "LOCAL") {
+                    Surface(
+                        onClick = { pickingP2 = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = containerColor(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp)),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                stringResource(R.string.player_2_rom),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                selectedP2?.title ?: stringResource(R.string.same_as_player_1),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                if (mode == "REMOTE" || mode == "ONLINE") {
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = { Text(stringResource(R.string.server_address)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { port = it.filter(Char::isDigit).take(5) },
+                        label = { Text("UDP port") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = roomCode,
+                        onValueChange = { roomCode = it.uppercase().filter(Char::isLetterOrDigit).take(6) },
+                        label = { Text(stringResource(R.string.room_code)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val safePort = port.toIntOrNull()?.coerceIn(1, 65535) ?: 42070
+                    viewModel.saveLinkSettings(mode, host, safePort, roomCode, localGameId)
+                    onDismiss()
+                },
+                enabled = (mode !in setOf("REMOTE", "ONLINE")) || (validPort && roomCode.length == 6),
+            ) { Text(stringResource(R.string.save)) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+
+    if (pickingP2) {
+        AlertDialog(
+            onDismissRequest = { pickingP2 = false },
+            title = { Text(stringResource(R.string.player_2_rom)) },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                localGameId = null
+                                pickingP2 = false
+                            }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = localGameId == null, onClick = null)
+                        Text(stringResource(R.string.same_as_player_1), modifier = Modifier.padding(start = 10.dp))
+                    }
+                    gbaGames.forEach { candidate ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    localGameId = candidate.id
+                                    pickingP2 = false
+                                }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = localGameId == candidate.id, onClick = null)
+                            Text(
+                                candidate.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 10.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pickingP2 = false }) { Text(stringResource(R.string.close)) }
+            },
+        )
+    }
 }
 
 @Composable
 private fun PlatformTabs(selected: Platform?, onSelect: (Platform?) -> Unit) {
     val tabs = listOf<Pair<String, Platform?>>(stringResource(R.string.all_platforms) to null) + Platform.entries.map { it.label to it }
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            tabs.forEach { (label, platform) ->
-                val active = selected == platform
-                Column(
-                    modifier = Modifier.clickable { onSelect(platform) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tabs.forEach { (label, platform) ->
+            val active = selected == platform
+            Surface(
+                onClick = { onSelect(platform) },
+                shape = RoundedCornerShape(50),
+                color = if (active) AccentGreen else pillContainerColor(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (platform != null) {
-                            Image(
-                                painter = painterResource(platform.iconRes),
-                                contentDescription = null,
-                                modifier = Modifier.size(22.dp),
-                            )
-                        }
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (platform != null) {
+                        Image(
+                            painter = painterResource(platform.iconRes),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
-                    Box(
-                        Modifier.height(2.dp).width(40.dp)
-                            .background(if (active) MaterialTheme.colorScheme.primary else Color.Transparent),
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Color(0xFF052E16) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -234,43 +724,80 @@ private fun EmptyState(message: String, actionLabel: String, onAction: () -> Uni
     ) {
         Text(message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.size(16.dp))
-        Button(onClick = onAction) { Text(actionLabel) }
+        Button(
+            onClick = onAction,
+            colors = ButtonDefaults.buttonColors(containerColor = AccentGreen, contentColor = Color(0xFF052E16)),
+        ) { Text(actionLabel) }
     }
 }
 
 @Composable
 private fun CoverGrid(
     games: List<Game>,
+    playStats: Map<String, PlayStats>,
     viewModel: LibraryViewModel,
     onPlay: (Game) -> Unit,
     onLongPress: (Game) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(132.dp),
-        contentPadding = PaddingValues(12.dp),
+        columns = GridCells.Adaptive(112.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth(),
     ) {
         items(games, key = { it.id }) { game ->
-            Column(
-                Modifier.pointerInput(game.id) {
-                    detectTapGestures(onTap = { onPlay(game) }, onLongPress = { onLongPress(game) })
-                },
+            val stats = playStats[game.id]
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(15.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(15.dp))
+                    .pointerInput(game.id) {
+                        detectTapGestures(onTap = { onPlay(game) }, onLongPress = { onLongPress(game) })
+                    },
             ) {
-                GameArt(game, viewModel, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(10.dp)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)))
-                Spacer(Modifier.size(6.dp))
-                Text(
-                    text = game.title,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge,
+                GameArt(game, viewModel, Modifier.fillMaxSize())
+                PlatformPill(
+                    label = game.platform.shortLabel,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
                 )
-                Text(
-                    text = game.platform.shortLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f)),
+                            ),
+                        ),
                 )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = game.title,
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = formatPlayDuration(stats?.playTimeMs ?: 0L, stringResource(R.string.not_played)),
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -279,57 +806,50 @@ private fun CoverGrid(
 @Composable
 private fun GameList(
     games: List<Game>,
+    playStats: Map<String, PlayStats>,
     viewModel: LibraryViewModel,
     onPlay: (Game) -> Unit,
     onOptions: (Game) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val revision = viewModel.coverRevision
     LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         items(games, key = { it.id }) { game ->
-            val hasCover = remember(revision, game.id) { viewModel.hasCover(game) }
+            val stats = playStats[game.id]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(containerColor())
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                     .pointerInput(game.id) {
                         detectTapGestures(onTap = { onPlay(game) }, onLongPress = { onOptions(game) })
                     }
-                    .padding(start = 16.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                    .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (hasCover) {
-                    GameArt(game, viewModel, Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)))
-                } else {
-                    Image(
-                        painter = painterResource(game.platform.iconRes),
-                        contentDescription = game.platform.label,
-                        modifier = Modifier.size(56.dp),
+                Box(Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))) {
+                    GameArt(game, viewModel, Modifier.fillMaxSize())
+                    PlatformPill(
+                        label = game.platform.shortLabel,
+                        modifier = Modifier.align(Alignment.TopStart).padding(3.dp),
                     )
                 }
-                Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         game.title,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        game.fileName,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = formatPlayDuration(stats?.playTimeMs ?: 0L, stringResource(R.string.not_played)),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = game.platform.shortLabel,
-                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -347,7 +867,8 @@ private fun GameList(
 
 @Composable
 private fun GameArt(game: Game, viewModel: LibraryViewModel, modifier: Modifier) {
-    val bitmap by produceState<Bitmap?>(null, game.id, viewModel.coverRevision) {
+    val coverRevision = viewModel.coverRevision
+    val bitmap by produceState<Bitmap?>(null, game.id, coverRevision) {
         value = withContext(Dispatchers.IO) { viewModel.loadCover(game, 400) }
     }
     val current = bitmap
@@ -376,6 +897,8 @@ private fun GameActionsDialog(
     onRemoveCover: () -> Unit,
     onShortcut: () -> Unit,
     onCheats: () -> Unit,
+    onImportSave: () -> Unit,
+    onExportSave: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -388,6 +911,8 @@ private fun GameActionsDialog(
                 if (hasCover) ActionRow(stringResource(R.string.remove_cover), onRemoveCover)
                 ActionRow(stringResource(R.string.add_to_home), onShortcut)
                 ActionRow(stringResource(R.string.cheats), onCheats)
+                ActionRow(stringResource(R.string.import_save), onImportSave)
+                ActionRow(stringResource(R.string.export_save), onExportSave)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
@@ -438,4 +963,27 @@ private fun RenameDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+fun formatPlayDuration(ms: Long, fallback: String = "0m"): String {
+    if (ms < 60_000L) return if (ms == 0L) fallback else "<1m"
+    val totalMinutes = ms / 60_000L
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return if (hours > 0L) "${hours}h ${minutes}m" else "${minutes}m"
+}
+
+@Composable
+private fun formatLastPlayed(timestampMs: Long): String {
+    if (timestampMs <= 0L) return stringResource(R.string.not_played)
+    val diff = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
+    val minutes = diff / 60_000L
+    val hours = minutes / 60L
+    val days = hours / 24L
+    return when {
+        minutes < 2L -> stringResource(R.string.just_now)
+        minutes < 60L -> stringResource(R.string.last_played_ago, "${minutes}m ago")
+        hours < 24L -> stringResource(R.string.last_played_ago, "${hours}h ago")
+        else -> stringResource(R.string.last_played_ago, "${days}d ago")
+    }
 }

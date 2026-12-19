@@ -2,8 +2,10 @@ package dev.neofodere.agba.emulator
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.view.SurfaceHolder
 import android.view.View
 import dev.neofodere.agba.core.NativeCore
 import dev.neofodere.agba.data.ScaleMode
@@ -23,24 +25,59 @@ class GlScreen(context: Context) : GameScreen {
     override val view: View get() = glView
     override var scaleMode: ScaleMode
         get() = renderer.scaleMode
-        set(value) { renderer.scaleMode = value }
+        set(value) {
+            renderer.scaleMode = value
+            glView.requestRender()
+        }
     override var filter: VideoFilter
         get() = renderer.filter
-        set(value) { renderer.filter = value }
+        set(value) {
+            renderer.filter = value
+            glView.requestRender()
+        }
     override var topAligned: Boolean
         get() = renderer.topAligned
-        set(value) { renderer.topAligned = value }
+        set(value) {
+            renderer.topAligned = value
+            glView.requestRender()
+        }
+    override var safeInsets: Rect
+        get() = Rect(renderer.safeInsets)
+        set(value) {
+            renderer.safeInsets = Rect(value)
+            glView.requestRender()
+        }
     override var onFrameRate: (Int) -> Unit
         get() = renderer.onFrameRate
         set(value) { renderer.onFrameRate = value }
 
     init {
         glView.setEGLContextClientVersion(2)
+        glView.preserveEGLContextOnPause = true
         glView.setRenderer(renderer)
+        glView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        glView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                applyPreferredFrameRate(holder.surface)
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                applyPreferredFrameRate(holder.surface)
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+        })
     }
 
     override fun onResume() = glView.onResume()
     override fun onPause() = glView.onPause()
+    override fun setPaused(paused: Boolean) {
+        val mode = if (paused) GLSurfaceView.RENDERMODE_WHEN_DIRTY else GLSurfaceView.RENDERMODE_CONTINUOUSLY
+        if (glView.renderMode != mode) {
+            glView.renderMode = mode
+            if (paused) glView.requestRender()
+        }
+    }
     override fun snapshot(): Bitmap? = renderer.snapshot()
 
     private class ShaderProgram(val id: Int) {
@@ -55,6 +92,7 @@ class GlScreen(context: Context) : GameScreen {
         @Volatile var scaleMode = ScaleMode.FIT
         @Volatile var filter = VideoFilter.LINEAR
         @Volatile var topAligned = false
+        @Volatile var safeInsets = Rect()
         @Volatile var onFrameRate: (Int) -> Unit = {}
 
         private val frame = ByteBuffer.allocateDirect(MAX_FRAME_BYTES).order(ByteOrder.nativeOrder())
@@ -90,6 +128,8 @@ class GlScreen(context: Context) : GameScreen {
         override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
             surfaceWidth = width.coerceAtLeast(1)
             surfaceHeight = height.coerceAtLeast(1)
+            filterApplied = null
+            forceUpload = true
         }
 
         override fun onDrawFrame(gl: GL10?) {
@@ -97,7 +137,11 @@ class GlScreen(context: Context) : GameScreen {
             if (upload()) counter.tick()
             if (frameWidth == 0 || textureWidth == 0) return
 
-            val box = computeViewport(surfaceWidth, surfaceHeight, frameWidth, frameHeight, scaleMode, topAligned)
+            val insets = safeInsets
+            val box = computeViewport(
+                surfaceWidth, surfaceHeight, frameWidth, frameHeight, scaleMode, topAligned,
+                insets.left, insets.top, insets.right, insets.bottom,
+            )
             GLES20.glViewport(box.x, surfaceHeight - box.y - box.height, box.width, box.height)
 
             val wanted = filter
@@ -194,14 +238,23 @@ class GlScreen(context: Context) : GameScreen {
 
         private fun link(fragmentSource: String): ShaderProgram? {
             val vertex = compile(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER) ?: return null
-            val fragment = compile(GLES20.GL_FRAGMENT_SHADER, fragmentSource) ?: return null
+            val fragment = compile(GLES20.GL_FRAGMENT_SHADER, fragmentSource) ?: run {
+                GLES20.glDeleteShader(vertex)
+                return null
+            }
             val id = GLES20.glCreateProgram()
             GLES20.glAttachShader(id, vertex)
             GLES20.glAttachShader(id, fragment)
             GLES20.glLinkProgram(id)
+            GLES20.glDeleteShader(vertex)
+            GLES20.glDeleteShader(fragment)
             val status = IntArray(1)
             GLES20.glGetProgramiv(id, GLES20.GL_LINK_STATUS, status, 0)
-            return if (status[0] == GLES20.GL_TRUE) ShaderProgram(id) else null
+            if (status[0] != GLES20.GL_TRUE) {
+                GLES20.glDeleteProgram(id)
+                return null
+            }
+            return ShaderProgram(id)
         }
 
         private fun compile(type: Int, source: String): Int? {

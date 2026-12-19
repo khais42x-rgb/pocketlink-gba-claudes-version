@@ -12,6 +12,18 @@ object NativeCore {
 
     external fun setOption(key: String, value: String)
     external fun load(romFd: Int, patchFd: Int, savePath: String): Int
+    external fun loadLocal(
+        romFd1: Int,
+        patchFd1: Int,
+        savePath1: String,
+        romFd2: Int,
+        patchFd2: Int,
+        savePath2: String,
+    ): Int
+    external fun loadPlayer2(romFd: Int, patchFd: Int, savePath: String): Int
+    external fun setActivePlayer(slot: Int)
+    external fun activePlayer(): Int
+    external fun hasSecondPlayer(): Boolean
     external fun start()
     external fun shutdown()
     external fun platform(): Int
@@ -27,8 +39,10 @@ object NativeCore {
     external fun rumbleLevel(): Float
     external fun saveState(path: String): Boolean
     external fun loadState(path: String): Boolean
+    external fun loadSaveFile(path: String): Boolean
     external fun setCheats(names: Array<String>, codes: Array<String>, enabled: BooleanArray)
     external fun setGbPalette(name: String)
+    external fun queueEReaderCard(data: ByteArray): Boolean
     external fun readFrame(buffer: ByteBuffer, force: Boolean): Int
     external fun gbPalettes(): Array<String>
 }

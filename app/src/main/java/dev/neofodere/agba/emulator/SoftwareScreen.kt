@@ -21,6 +21,7 @@ class SoftwareScreen(context: Context) : GameScreen, SurfaceHolder.Callback {
     @Volatile override var scaleMode = ScaleMode.FIT
     @Volatile override var filter = VideoFilter.LINEAR
     @Volatile override var topAligned = false
+    @Volatile override var safeInsets = Rect()
     @Volatile override var onFrameRate: (Int) -> Unit = {}
 
     override val view: View get() = surfaceView
@@ -35,8 +36,10 @@ class SoftwareScreen(context: Context) : GameScreen, SurfaceHolder.Callback {
     private var bitmap: Bitmap? = null
     private var frameWidth = 0
     private var frameHeight = 0
-    private var surfaceReady = false
-    private var visible = false
+    @Volatile private var surfaceReady = false
+    @Volatile private var visible = false
+    @Volatile private var paused = false
+    @Volatile private var requestRedraw = false
     private var worker: Thread? = null
 
     init {
@@ -45,6 +48,7 @@ class SoftwareScreen(context: Context) : GameScreen, SurfaceHolder.Callback {
 
     override fun onResume() {
         visible = true
+        requestRedraw = true
         startWorker()
     }
 
@@ -53,12 +57,22 @@ class SoftwareScreen(context: Context) : GameScreen, SurfaceHolder.Callback {
         stopWorker()
     }
 
+    override fun setPaused(paused: Boolean) {
+        this.paused = paused
+        requestRedraw = true
+    }
+
     override fun surfaceCreated(holder: SurfaceHolder) {
+        applyPreferredFrameRate(holder.surface)
         surfaceReady = true
+        requestRedraw = true
         startWorker()
     }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        applyPreferredFrameRate(holder.surface)
+        requestRedraw = true
+    }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         surfaceReady = false
@@ -87,12 +101,14 @@ class SoftwareScreen(context: Context) : GameScreen, SurfaceHolder.Callback {
     private fun drawLoop() {
         var force = true
         while (!Thread.currentThread().isInterrupted) {
-            val fresh = pullFrame(force)
-            if (fresh || force) {
+            val redraw = requestRedraw
+            if (redraw) requestRedraw = false
+            val fresh = pullFrame(force || redraw)
+            if (fresh || force || redraw) {
                 force = !draw()
             }
             try {
-                Thread.sleep(POLL_MS)
+                Thread.sleep(if (paused) PAUSED_POLL_MS else POLL_MS)
             } catch (_: InterruptedException) {
                 return
             }
@@ -125,18 +141,23 @@ class SoftwareScreen(context: Context) : GameScreen, SurfaceHolder.Callback {
     }
 
     private fun draw(): Boolean {
+        if (!surfaceReady) return false
         val holder = surfaceView.holder
         val canvas = runCatching { holder.lockCanvas() }.getOrNull() ?: return false
         try {
             canvas.drawColor(Color.BLACK)
             val current = synchronized(frameLock) { bitmap } ?: return true
-            val box = computeViewport(canvas.width, canvas.height, frameWidth, frameHeight, scaleMode, topAligned)
+            val insets = safeInsets
+            val box = computeViewport(
+                canvas.width, canvas.height, frameWidth, frameHeight, scaleMode, topAligned,
+                insets.left, insets.top, insets.right, insets.bottom,
+            )
             source.set(0, 0, frameWidth, frameHeight)
             target.set(box.x, box.y, box.x + box.width, box.y + box.height)
             paint.isFilterBitmap = filter != VideoFilter.NEAREST
             canvas.drawBitmap(current, source, target, paint)
         } finally {
-            holder.unlockCanvasAndPost(canvas)
+            runCatching { holder.unlockCanvasAndPost(canvas) }
         }
         return true
     }
@@ -144,6 +165,7 @@ class SoftwareScreen(context: Context) : GameScreen, SurfaceHolder.Callback {
     private companion object {
         const val MAX_FRAME_BYTES = 256 * 256 * 4
         const val POLL_MS = 4L
+        const val PAUSED_POLL_MS = 50L
         const val JOIN_TIMEOUT_MS = 500L
     }
 }

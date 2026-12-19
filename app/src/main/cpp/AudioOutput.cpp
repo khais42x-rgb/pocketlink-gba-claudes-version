@@ -29,7 +29,7 @@ bool AudioOutput::open() {
         return false;
     }
     int32_t burst = AAudioStream_getFramesPerBurst(opened);
-    AAudioStream_setBufferSizeInFrames(opened, std::max<int32_t>(burst * 2, minimumBuffer));
+    AAudioStream_setBufferSizeInFrames(opened, std::max<int32_t>(burst * 4, minimumBuffer));
     stream = reinterpret_cast<AAudioStreamStruct*>(opened);
     return true;
 }
@@ -64,6 +64,14 @@ void AudioOutput::write(const int16_t* frames, size_t frameCount) {
     if (!stream || frameCount == 0) {
         return;
     }
-    constexpr int64_t kTimeoutNanos = 100LL * 1000 * 1000;
-    AAudioStream_write(reinterpret_cast<AAudioStream*>(stream), frames, static_cast<int32_t>(frameCount), kTimeoutNanos);
+    // Non-blocking write so slow/stalling AAudio HALs never throttle the emulation worker below 60 FPS.
+    constexpr int64_t kTimeoutNanos = 0;
+    aaudio_result_t written = AAudioStream_write(
+        reinterpret_cast<AAudioStream*>(stream),
+        frames,
+        static_cast<int32_t>(frameCount),
+        kTimeoutNanos);
+    if (written < 0) {
+        close();
+    }
 }

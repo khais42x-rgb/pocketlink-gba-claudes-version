@@ -36,6 +36,7 @@ class ControlsView(
     var rewindAvailable = false
         set(value) {
             field = value
+            updateResolvedCenters()
             invalidate()
         }
 
@@ -44,6 +45,7 @@ class ControlsView(
             field = value
             if (value) releaseAll()
             selected = null
+            updateResolvedCenters()
             wake()
         }
 
@@ -64,6 +66,7 @@ class ControlsView(
     private val density = resources.displayMetrics.density
     private var landscape: Boolean? = null
     private var layout = ControlLayout.defaults(platform, false)
+    private val resolvedCenters = HashMap<Control, Pair<Float, Float>>()
     private var opacity = 0.6f
     private var joystick = false
 
@@ -135,16 +138,21 @@ class ControlsView(
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        if (w <= 0 || h <= 0) return
         val nowLandscape = w > h
-        if (landscape == nowLandscape) return
-        landscape?.let { persist(it) }
-        landscape = nowLandscape
-        layout = ControlLayout.fromJson(
-            settings.layoutJson(ControlLayout.key(platform, nowLandscape)),
-            platform,
-            nowLandscape,
-        )
-        releaseAll()
+        if (landscape != nowLandscape) {
+            landscape?.let { persist(it) }
+            landscape = nowLandscape
+            layout = ControlLayout.fromJson(
+                settings.layoutJson(ControlLayout.key(platform, nowLandscape)),
+                platform,
+                nowLandscape,
+            )
+            selected = null
+            releaseAll()
+        }
+        updateResolvedCenters()
+        invalidate()
     }
 
     fun persist() {
@@ -160,6 +168,13 @@ class ControlsView(
         val placement = layout.placements[control] ?: return
         placement.scale = (placement.scale + delta).coerceIn(0.5f, 2.5f)
         persist()
+        updateResolvedCenters()
+        invalidate()
+    }
+
+    fun toggleStartSelectLink() {
+        if (selected != Control.START && selected != Control.SELECT) return
+        settings.linkSelectStart = !settings.linkSelectStart
         invalidate()
     }
 
@@ -168,6 +183,7 @@ class ControlsView(
         val placement = layout.placements[control] ?: return
         placement.visible = !placement.visible
         persist()
+        updateResolvedCenters()
         invalidate()
     }
 
@@ -175,6 +191,7 @@ class ControlsView(
         val isLandscape = landscape ?: return
         settings.setLayoutJson(ControlLayout.key(platform, isLandscape), null)
         layout = ControlLayout.defaults(platform, isLandscape)
+        updateResolvedCenters()
         invalidate()
     }
 
@@ -186,6 +203,86 @@ class ControlsView(
 
     private fun isActive(control: Control): Boolean =
         isAvailable(control) && layout.placements[control]?.visible == true
+
+    private fun effectiveCenter(control: Control): Pair<Float, Float>? {
+        val p = layout.placements[control] ?: return null
+        if (editMode) return p.x * width to p.y * height
+        if (resolvedCenters.isEmpty() && width > 0 && height > 0) updateResolvedCenters()
+        return resolvedCenters[control] ?: (p.x * width to p.y * height)
+    }
+
+    private fun updateResolvedCenters() {
+        resolvedCenters.clear()
+        if (width <= 0 || height <= 0) return
+        val pad = 4f * density
+        val active = Control.entries.filter { isActive(it) }
+        val cx = HashMap<Control, Float>()
+        val cy = HashMap<Control, Float>()
+        val hwMap = HashMap<Control, Float>()
+        val hhMap = HashMap<Control, Float>()
+
+        fun clampPos(control: Control) {
+            val hw = hwMap.getValue(control)
+            val hh = hhMap.getValue(control)
+            val minX = (hw + pad).coerceAtMost(width * 0.5f)
+            val maxX = (width - hw - pad).coerceAtLeast(minX)
+            val minY = (hh + pad).coerceAtMost(height * 0.5f)
+            val maxY = (height - hh - pad).coerceAtLeast(minY)
+            cx[control] = cx.getValue(control).coerceIn(minX, maxX)
+            cy[control] = cy.getValue(control).coerceIn(minY, maxY)
+        }
+
+        for (control in active) {
+            val p = layout.placements[control] ?: continue
+            val (hw, hh) = halfSize(control, p.scale)
+            hwMap[control] = hw
+            hhMap[control] = hh
+            cx[control] = p.x * width
+            cy[control] = p.y * height
+            clampPos(control)
+        }
+
+        val minGap = 4f * density
+        repeat(3) {
+            for (i in 0 until active.size) {
+                val a = active[i]
+                if (!cx.containsKey(a)) continue
+                for (j in i + 1 until active.size) {
+                    val b = active[j]
+                    if (!cx.containsKey(b)) continue
+                    val ax = cx.getValue(a)
+                    val ay = cy.getValue(a)
+                    val bx = cx.getValue(b)
+                    val by = cy.getValue(b)
+                    val reqX = hwMap.getValue(a) + hwMap.getValue(b) + minGap
+                    val reqY = hhMap.getValue(a) + hhMap.getValue(b) + minGap
+                    val dx = bx - ax
+                    val dy = by - ay
+                    val overlapX = reqX - abs(dx)
+                    val overlapY = reqY - abs(dy)
+                    if (overlapX > 0f && overlapY > 0f) {
+                        if (overlapX < overlapY) {
+                            val dir = if (dx >= 0f) 1f else -1f
+                            cx[a] = ax - dir * overlapX * 0.5f
+                            cx[b] = bx + dir * overlapX * 0.5f
+                        } else {
+                            val dir = if (dy >= 0f) 1f else -1f
+                            cy[a] = ay - dir * overlapY * 0.5f
+                            cy[b] = by + dir * overlapY * 0.5f
+                        }
+                        clampPos(a)
+                        clampPos(b)
+                    }
+                }
+            }
+        }
+
+        for (control in active) {
+            val x = cx[control] ?: continue
+            val y = cy[control] ?: continue
+            resolvedCenters[control] = x to y
+        }
+    }
 
     private fun halfSize(control: Control, scale: Float): Pair<Float, Float> {
         val (w, h) = when (control) {
@@ -206,8 +303,7 @@ class ControlsView(
 
     private fun contains(control: Control, x: Float, y: Float, slack: Float): Boolean {
         val placement = layout.placements[control] ?: return false
-        val cx = placement.x * width
-        val cy = placement.y * height
+        val (cx, cy) = effectiveCenter(control) ?: return false
         val (hw, hh) = halfSize(control, placement.scale)
         val extra = slack * density
         return if (isRound(control)) {
@@ -257,9 +353,9 @@ class ControlsView(
                 val x = event.getX(i)
                 val y = event.getY(i)
                 if (joystick && event.getPointerId(i) == stickPointer) {
-                    val p = layout.placements.getValue(Control.DPAD)
-                    sx = x - p.x * width
-                    sy = y - p.y * height
+                    val (dcx, dcy) = effectiveCenter(Control.DPAD) ?: continue
+                    sx = x - dcx
+                    sy = y - dcy
                     stick = true
                     keys = keys or dpadDirections(sx, sy)
                     continue
@@ -293,8 +389,8 @@ class ControlsView(
     }
 
     private fun dpadKeys(x: Float, y: Float): Int {
-        val placement = layout.placements[Control.DPAD] ?: return 0
-        return dpadDirections(x - placement.x * width, y - placement.y * height)
+        val (dcx, dcy) = effectiveCenter(Control.DPAD) ?: return 0
+        return dpadDirections(x - dcx, y - dcy)
     }
 
     private fun dpadDirections(dx: Float, dy: Float): Int {
@@ -366,8 +462,19 @@ class ControlsView(
             MotionEvent.ACTION_MOVE -> {
                 val control = selected ?: return true
                 val p = layout.placements.getValue(control)
-                p.x = ((event.x + dragOffsetX) / width).coerceIn(0.02f, 0.98f)
-                p.y = ((event.y + dragOffsetY) / height).coerceIn(0.02f, 0.98f)
+                val nextX = ((event.x + dragOffsetX) / width).coerceIn(0.02f, 0.98f)
+                val nextY = ((event.y + dragOffsetY) / height).coerceIn(0.02f, 0.98f)
+                val deltaX = nextX - p.x
+                val deltaY = nextY - p.y
+                p.x = nextX
+                p.y = nextY
+                if (settings.linkSelectStart && (control == Control.START || control == Control.SELECT)) {
+                    val partner = if (control == Control.START) Control.SELECT else Control.START
+                    layout.placements[partner]?.let {
+                        it.x = (it.x + deltaX).coerceIn(0.02f, 0.98f)
+                        it.y = (it.y + deltaY).coerceIn(0.02f, 0.98f)
+                    }
+                }
                 invalidate()
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> persist()
@@ -382,8 +489,7 @@ class ControlsView(
             val placement = layout.placements[control] ?: continue
             if (!placement.visible && !editMode) continue
             val dim = if (placement.visible) 1f else 0.35f
-            val cx = placement.x * width
-            val cy = placement.y * height
+            val (cx, cy) = effectiveCenter(control) ?: continue
             val (hw, hh) = halfSize(control, placement.scale)
             val pressed = isPressed(control)
             fill.color = if (pressed) PRESSED_COLOR else IDLE_COLOR

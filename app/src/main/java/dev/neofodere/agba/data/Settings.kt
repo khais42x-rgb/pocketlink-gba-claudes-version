@@ -48,6 +48,21 @@ enum class AppLanguage(@StringRes val label: Int, val tag: String?) {
 class Settings(context: Context) {
     val prefs: SharedPreferences = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    init {
+        migrateControlLayoutsV5()
+    }
+
+    private fun migrateControlLayoutsV5() {
+        if (bool("layout_v5_migrated", false)) return
+        prefs.edit()
+            .remove("layout_gba_port")
+            .remove("layout_gba_land")
+            .remove("layout_gb_port")
+            .remove("layout_gb_land")
+            .putBoolean("layout_v5_migrated", true)
+            .apply()
+    }
+
     private fun bool(key: String, default: Boolean) = prefs.getBoolean(key, default)
     private fun int(key: String, default: Int) = prefs.getInt(key, default)
     private fun string(key: String): String? = prefs.getString(key, null)
@@ -68,7 +83,7 @@ class Settings(context: Context) {
         set(value) = putString("orientation", value.name)
 
     var viewMode: ViewMode
-        get() = runCatching { ViewMode.valueOf(string("view_mode") ?: "") }.getOrDefault(ViewMode.LIST)
+        get() = runCatching { ViewMode.valueOf(string("view_mode") ?: "") }.getOrDefault(ViewMode.COVERS)
         set(value) = putString("view_mode", value.name)
 
     var useBios: Boolean
@@ -205,6 +220,30 @@ class Settings(context: Context) {
         PadAction.entries.forEach { editor.remove("pad_${it.name}") }
         editor.apply()
     }
+
+    var linkMode: String
+        get() = string("link_mode") ?: "OFF"
+        set(value) = putString("link_mode", value)
+
+    var linkHost: String
+        get() = string("link_host") ?: "172.198.49.173"
+        set(value) = putString("link_host", value)
+
+    var linkPort: Int
+        get() = int("link_port", 42070)
+        set(value) = putInt("link_port", value.coerceIn(1, 65535))
+
+    var linkRoomCode: String
+        get() = string("link_room_code")?.takeIf { it.isNotBlank() } ?: "PLINK1"
+        set(value) = putString("link_room_code", value.uppercase().filter(Char::isLetterOrDigit).take(6))
+
+    var linkLocalGameId: String?
+        get() = string("link_local_game_id")?.takeIf { it.isNotBlank() }
+        set(value) = putString("link_local_game_id", value)
+
+    var linkSelectStart: Boolean
+        get() = bool("link_select_start", true)
+        set(value) = putBool("link_select_start", value)
 
     fun layoutJson(key: String): String? = string("layout_$key")
     fun setLayoutJson(key: String, json: String?) = putString("layout_$key", json)

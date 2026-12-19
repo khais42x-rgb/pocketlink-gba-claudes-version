@@ -46,11 +46,13 @@ import dev.neofodere.agba.ui.AgbaTheme
 class LayoutEditorActivity : BaseActivity() {
     private var platform by mutableStateOf(Platform.GBA)
     private var selected by mutableStateOf<Control?>(null)
+    private var linked by mutableStateOf(true)
     private var controls: ControlsView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        linked = app.settings.linkSelectStart
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent { AgbaTheme { Editor() } }
     }
@@ -127,6 +129,11 @@ class LayoutEditorActivity : BaseActivity() {
                 }
                 EditBar(
                     selected = selected,
+                    linked = linked,
+                    onToggleLink = {
+                        controls?.toggleStartSelectLink()
+                        linked = app.settings.linkSelectStart
+                    },
                     onSmaller = { controls?.adjustScale(-SCALE_STEP) },
                     onLarger = { controls?.adjustScale(SCALE_STEP) },
                     onToggleVisible = { controls?.toggleSelectedVisibility() },

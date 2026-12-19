@@ -58,29 +58,29 @@ class ControlLayout(val placements: MutableMap<Control, Placement>) {
             val shoulders = platform.hasShoulders
             val map = if (landscape) {
                 mutableMapOf(
-                    Control.DPAD to Placement(0.14f, 0.62f),
-                    Control.A to Placement(0.92f, 0.54f),
-                    Control.B to Placement(0.82f, 0.70f),
-                    Control.SELECT to Placement(0.42f, 0.92f),
-                    Control.START to Placement(0.58f, 0.92f),
-                    Control.L to Placement(0.09f, 0.14f, visible = shoulders),
-                    Control.R to Placement(0.91f, 0.14f, visible = shoulders),
-                    Control.MENU to Placement(0.50f, 0.07f),
-                    Control.REWIND to Placement(0.40f, 0.07f),
-                    Control.FAST_FORWARD to Placement(0.60f, 0.07f),
+                    Control.DPAD to Placement(0.12f, 0.75f),
+                    Control.A to Placement(0.91f, 0.52f),
+                    Control.B to Placement(0.80f, 0.62f),
+                    Control.SELECT to Placement(0.39f, 0.92f),
+                    Control.START to Placement(0.61f, 0.92f),
+                    Control.L to Placement(0.07f, 0.08f, visible = shoulders),
+                    Control.R to Placement(0.93f, 0.08f, visible = shoulders),
+                    Control.MENU to Placement(0.50f, 0.92f),
+                    Control.REWIND to Placement(0.29f, 0.92f),
+                    Control.FAST_FORWARD to Placement(0.71f, 0.92f),
                 )
             } else {
                 mutableMapOf(
-                    Control.DPAD to Placement(0.24f, 0.78f),
-                    Control.A to Placement(0.87f, 0.73f),
-                    Control.B to Placement(0.69f, 0.82f),
-                    Control.SELECT to Placement(0.36f, 0.95f),
-                    Control.START to Placement(0.64f, 0.95f),
-                    Control.L to Placement(0.14f, 0.58f, visible = shoulders),
-                    Control.R to Placement(0.86f, 0.58f, visible = shoulders),
-                    Control.MENU to Placement(0.50f, 0.60f),
-                    Control.REWIND to Placement(0.38f, 0.60f),
-                    Control.FAST_FORWARD to Placement(0.62f, 0.60f),
+                    Control.DPAD to Placement(0.22f, 0.78f),
+                    Control.A to Placement(0.87f, 0.74f),
+                    Control.B to Placement(0.71f, 0.82f),
+                    Control.SELECT to Placement(0.39f, 0.90f),
+                    Control.START to Placement(0.61f, 0.90f),
+                    Control.L to Placement(0.11f, 0.59f, visible = shoulders),
+                    Control.R to Placement(0.89f, 0.59f, visible = shoulders),
+                    Control.MENU to Placement(0.50f, 0.96f),
+                    Control.REWIND to Placement(0.14f, 0.96f),
+                    Control.FAST_FORWARD to Placement(0.86f, 0.96f),
                 )
             }
             return ControlLayout(map)

@@ -8,19 +8,36 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import dev.neofodere.agba.core.Platform
-import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
+
+data class PlayStats(
+    val lastPlayedMs: Long = 0L,
+    val playTimeMs: Long = 0L,
+)
+
+data class CoverFetchResult(
+    val downloaded: Int,
+    val missingCount: Int,
+    val networkFailures: Int,
+)
 
 class LibraryRepository(private val context: Context, private val settings: Settings) {
     private val libraryFile = File(context.filesDir, "library.json")
     private val namesFile = File(context.filesDir, "names.json")
     private val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
     private val romCacheDir = File(context.cacheDir, "roms").apply { mkdirs() }
+    private val recentFile = File(context.filesDir, "recent_games.json")
+    private val playStatsFile = File(context.filesDir, "play_stats.json")
 
     private class Entry(val documentId: String, val name: String, val isDirectory: Boolean) {
         val extension: String get() = name.substringAfterLast('.', "").lowercase()
@@ -47,11 +64,64 @@ class LibraryRepository(private val context: Context, private val settings: Sett
         namesFile.writeText(json.toString())
     }
 
+    fun recordPlayed(id: String) {
+        val recent = recentIds().filterNot { it == id }.toMutableList()
+        recent.add(0, id)
+        recentFile.writeText(JSONArray(recent.take(50)).toString())
+
+        val stats = playStats().toMutableMap()
+        val current = stats[id] ?: PlayStats()
+        stats[id] = current.copy(lastPlayedMs = System.currentTimeMillis())
+        savePlayStats(stats)
+    }
+
+    fun addPlayTime(id: String, deltaMs: Long) {
+        if (deltaMs <= 0L) return
+        val stats = playStats().toMutableMap()
+        val current = stats[id] ?: PlayStats()
+        stats[id] = PlayStats(
+            lastPlayedMs = System.currentTimeMillis(),
+            playTimeMs = current.playTimeMs + deltaMs,
+        )
+        savePlayStats(stats)
+    }
+
+    fun playStats(): Map<String, PlayStats> = runCatching {
+        val json = JSONObject(playStatsFile.readText())
+        val map = LinkedHashMap<String, PlayStats>()
+        for (key in json.keys()) {
+            val obj = json.optJSONObject(key) ?: continue
+            map[key] = PlayStats(
+                lastPlayedMs = obj.optLong("last", 0L),
+                playTimeMs = obj.optLong("time", 0L),
+            )
+        }
+        map
+    }.getOrDefault(emptyMap())
+
+    private fun savePlayStats(stats: Map<String, PlayStats>) {
+        val json = JSONObject()
+        stats.forEach { (id, value) ->
+            json.put(
+                id,
+                JSONObject()
+                    .put("last", value.lastPlayedMs)
+                    .put("time", value.playTimeMs),
+            )
+        }
+        playStatsFile.writeText(json.toString())
+    }
+
+    fun recentIds(): List<String> = runCatching {
+        val array = JSONArray(recentFile.readText())
+        (0 until array.length()).map { array.getString(it) }
+    }.getOrDefault(emptyList())
+
     fun hasCustomTitle(id: String): Boolean = loadNames().containsKey(id)
 
     fun cachedGames(): List<Game> =
         runCatching { Game.listFromJson(libraryFile.readText()) }.getOrDefault(emptyList()).withNames()
-        .sortedBy { it.title.lowercase() }
+            .sortedBy { it.title.lowercase() }
 
     fun find(id: String): Game? = cachedGames().firstOrNull { it.id == id }
 
@@ -151,6 +221,174 @@ class LibraryRepository(private val context: Context, private val settings: Sett
     fun coverFile(id: String): File = File(coversDir, "$id.jpg")
 
     fun coverVersion(id: String): Long = coverFile(id).let { if (it.exists()) it.lastModified() else 0L }
+
+    private fun hasValidCover(id: String): Boolean {
+        val file = coverFile(id)
+        if (!file.exists() || file.length() == 0L) return false
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        return bounds.outWidth > 0 && bounds.outHeight > 0
+    }
+
+    suspend fun fetchMissingCovers(games: List<Game>): CoverFetchResult = withContext(Dispatchers.IO) {
+        var downloaded = 0
+        var missingCount = 0
+        var networkFailures = 0
+        for (game in games) {
+            if (hasValidCover(game.id)) continue
+            coverFile(game.id).delete()
+            missingCount++
+            when (fetchCover(game)) {
+                FetchStatus.DOWNLOADED -> downloaded++
+                FetchStatus.NOT_FOUND -> Unit
+                FetchStatus.NETWORK_ERROR -> networkFailures++
+            }
+        }
+        CoverFetchResult(downloaded, missingCount, networkFailures)
+    }
+
+    private enum class FetchStatus { DOWNLOADED, NOT_FOUND, NETWORK_ERROR }
+
+    private fun fetchCover(game: Game): FetchStatus {
+        val githubRepo = when (game.platform) {
+            Platform.GBA -> "Nintendo_-_Game_Boy_Advance"
+            Platform.GBC -> "Nintendo_-_Game_Boy_Color"
+            Platform.GB -> "Nintendo_-_Game_Boy"
+        }
+        val libretroConsole = when (game.platform) {
+            Platform.GBA -> "Nintendo%20-%20Game%20Boy%20Advance"
+            Platform.GBC -> "Nintendo%20-%20Game%20Boy%20Color"
+            Platform.GB -> "Nintendo%20-%20Game%20Boy"
+        }
+        val candidates = artworkTitles(game)
+        val collections = listOf("Named_Boxarts", "Named_Titles", "Named_Logos")
+        val baseUrls = listOf(
+            "https://raw.githubusercontent.com/libretro-thumbnails/$githubRepo/master",
+            "https://thumbnails.libretro.com/$libretroConsole",
+        )
+        var hadNetworkError = false
+        var gotHttpResponse = false
+
+        for (baseUrl in baseUrls) {
+            var baseReachable = true
+            for (collection in collections) {
+                for (title in candidates) {
+                    val encodedTitle = Uri.encode(sanitizeLibretroTitle(title), "-_.~()'!")
+                    val url = "$baseUrl/$collection/$encodedTitle.png"
+                    val bytes = downloadImageBytes(url)
+                    if (bytes == null) {
+                        gotHttpResponse = true
+                        continue
+                    }
+                    if (bytes.isEmpty()) {
+                        hadNetworkError = true
+                        baseReachable = false
+                        break
+                    }
+                    gotHttpResponse = true
+                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                    try {
+                        val scale = minOf(1f, COVER_SIZE.toFloat() / maxOf(bitmap.width, bitmap.height))
+                        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(
+                            bitmap,
+                            (bitmap.width * scale).toInt().coerceAtLeast(1),
+                            (bitmap.height * scale).toInt().coerceAtLeast(1),
+                            true,
+                        ) else bitmap
+                        FileOutputStream(coverFile(game.id)).use {
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 90, it)
+                        }
+                        if (scaled !== bitmap) scaled.recycle()
+                        bitmap.recycle()
+                        return FetchStatus.DOWNLOADED
+                    } catch (_: Exception) {
+                        bitmap.recycle()
+                    }
+                }
+                if (!baseReachable) break
+            }
+        }
+        return if (!gotHttpResponse && hadNetworkError) FetchStatus.NETWORK_ERROR else FetchStatus.NOT_FOUND
+    }
+
+    private fun downloadImageBytes(urlString: String): ByteArray? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 7000
+                readTimeout = 10000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "PocketLinkGBA/1.0")
+            }
+            connection.connect()
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                null
+            } else {
+                connection.inputStream.use { it.readBytes() }.takeIf { it.isNotEmpty() }
+            }
+        } catch (_: IOException) {
+            ByteArray(0)
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun artworkTitles(game: Game): List<String> {
+        val rawTitles = listOf(
+            game.title.trim(),
+            game.fileName.substringBeforeLast('.', game.fileName).trim(),
+        ).filter { it.isNotBlank() }
+
+        val candidates = LinkedHashSet<String>()
+        for (raw in rawTitles) {
+            val ascii = raw.replace("Pokémon", "Pokemon").replace("pokémon", "pokemon")
+            candidates += raw
+            candidates += ascii
+
+            val noPrefix = ascii.replace(Regex("^\\d{3,4}\\s*-\\s*"), "").trim()
+            if (noPrefix.isNotBlank()) candidates += noPrefix
+
+            val stripped = noPrefix
+                .replace(Regex("\\s*\\((?:USA|Europe|Japan|World|Rev[^)]*|En[^)]*|Beta[^)]*|Proto[^)]*)\\)", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s*\\[(?:!|b\\d*|h[^]]*|t[^]]*|f[^]]*|a\\d*)]", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val fullyCleaned = noPrefix
+                .replace(Regex("\\s*(\\([^)]*\\)|\\[[^]]*])"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
+            if (stripped.isNotBlank()) candidates += stripped
+            if (fullyCleaned.isNotBlank()) {
+                val baseTitles = LinkedHashSet<String>()
+                baseTitles += fullyCleaned
+                if (fullyCleaned.startsWith("Pokemon ", ignoreCase = true) && !fullyCleaned.contains(" - ")) {
+                    val sub = fullyCleaned.substring(8).trim()
+                    if (sub.isNotBlank()) {
+                        baseTitles += "Pokemon - $sub"
+                        if (!sub.endsWith("Version", ignoreCase = true)) {
+                            baseTitles += "Pokemon - $sub Version"
+                        }
+                    }
+                }
+                for (base in baseTitles) {
+                    candidates += base
+                    listOf("USA", "USA, Europe", "Europe", "World", "Japan").forEach { region ->
+                        candidates += "$base ($region)"
+                    }
+                }
+            }
+        }
+        return candidates.filter { it.isNotBlank() }
+    }
+
+    private fun sanitizeLibretroTitle(title: String): String {
+        val invalid = setOf('&', '*', '/', ':', '`', '<', '>', '?', '|', '"')
+        return title.map { if (it in invalid || it.code == 92) '_' else it }.joinToString("")
+    }
 
     suspend fun setCover(id: String, source: Uri): Boolean = withContext(Dispatchers.IO) {
         runCatching {

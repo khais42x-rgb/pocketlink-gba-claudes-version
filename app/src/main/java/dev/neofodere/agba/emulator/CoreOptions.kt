@@ -24,6 +24,10 @@ fun Settings.pushToCore() {
     NativeCore.setOption("frameskip", frameskip.toString())
     NativeCore.setOption("opposingDirections", flag(opposingDirections))
     NativeCore.setOption("audioBuffer", audioBuffer.toString())
+    NativeCore.setOption("linkMode", linkMode)
+    NativeCore.setOption("linkHost", linkHost)
+    NativeCore.setOption("linkPort", linkPort.toString())
+    NativeCore.setOption("linkRoomCode", linkRoomCode)
 }
 
 private const val REWIND_INTERVAL = 4

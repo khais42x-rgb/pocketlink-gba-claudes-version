@@ -15,7 +15,22 @@ aGBA is a GB, GBC, and GBA emulator for Android derived from [mGBA](https://gith
 
 aGBA is not affiliated with or endorsed by the mGBA project.
 
-## Features
+## FeaturesThe wake-pipe investigation is effectively complete. Do not modify code.
+
+Verify only these remaining points:
+
+1. Search for every call to `signalEmuWake()`. Show exact call sites and establish whether every caller is guaranteed to have terminated before `emuWakePipe_` is closed. Do not infer this merely from the fact that `netThread_` is joined.
+2. Inspect the complete initialization and failure-handling path around both `createNonBlockingPipe()` calls. Determine what happens if:
+    - `pipe()` fails;
+    - `F_GETFL` fails;
+    - `F_SETFL` fails;
+    - `F_GETFD` or `F_SETFD` fails.
+3. Determine whether a failed `O_NONBLOCK` setup can leave `drainEmuWakePipe()` blocked, or make `signalEmuWake()` block. Establish whether the application detects or handles these failures.
+4. Confirm whether the normal active RFU frame-slice polling path is sufficient to recover from an ignored `EINTR`, without relying on wake-pipe readability.
+
+Return exact source excerpts and line numbers. Classify each finding as CONFIRMED, CONDITIONAL, or NOT POSSIBLE under the actual lifecycle.
+
+Do not reopen the queue-swap race, propose broad synchronization changes, or modify code.
 
 - Library for GB, GBC and GBA with one ROM folder per platform
 - Browse all platforms at once or filter by console, in list mode or cover mode

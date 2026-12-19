@@ -111,6 +111,7 @@ void GBASIOSetDriver(struct GBASIO* sio, struct GBASIODriver* driver) {
 
 		if (driver->init) {
 			if (!driver->init(driver)) {
+				sio->driver = NULL;
 				driver->deinit(driver);
 				mLOG(GBA_SIO, ERROR, "Could not initialize SIO driver");
 				return;
@@ -160,6 +161,7 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
 		sio->siocnt = value & 0x3000;
 		_switchMode(sio);
 	}
+	uint16_t oldSiocnt = sio->siocnt;
 	int id = 0;
 	int connected = 0;
 	bool handled = false;
@@ -174,12 +176,16 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
 		}
 	}
 
+	bool startMultiTransfer = false;
+	bool startNormalTransfer = false;
+
 	switch (sio->mode) {
 	case GBA_SIO_MULTI:
 		value &= 0xFF83;
 		value = GBASIOMultiplayerSetSlave(value, id || !connected);
 		value = GBASIOMultiplayerSetId(value, id);
-		value |= sio->siocnt & 0x00FC;
+		value |= sio->siocnt & 0x00C0;
+		sio->rcnt = GBASIORegisterRCNTSetSi(sio->rcnt, !!id);
 
 		// SC appears to float in multi mode when not doing a transfer. While
 		// it does spike at the end of a transfer, it appears to die down after
@@ -190,17 +196,8 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
 		// investigation than I managed, apparently.
 		sio->rcnt = GBASIORegisterRCNTFillSc(sio->rcnt);
 
-		if (GBASIOMultiplayerIsBusy(value) && !GBASIOMultiplayerIsBusy(sio->siocnt)) {
-			if (!id) {
-				sio->p->memory.io[GBA_REG(SIOMULTI0)] = 0xFFFF;
-				sio->p->memory.io[GBA_REG(SIOMULTI1)] = 0xFFFF;
-				sio->p->memory.io[GBA_REG(SIOMULTI2)] = 0xFFFF;
-				sio->p->memory.io[GBA_REG(SIOMULTI3)] = 0xFFFF;
-				sio->rcnt = GBASIORegisterRCNTClearSc(sio->rcnt);
-				_startTransfer(sio);
-			} else {
-				// TODO
-			}
+		if (GBASIOMultiplayerIsBusy(value) && !GBASIOMultiplayerIsBusy(oldSiocnt)) {
+			startMultiTransfer = true;
 		}
 		break;
 	case GBA_SIO_NORMAL_8:
@@ -210,8 +207,10 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
 		if (GBASIONormalGetSc(value)) {
 			sio->rcnt = GBASIORegisterRCNTFillSc(sio->rcnt);
 		}
-		if (GBASIONormalIsStart(value) && !GBASIONormalIsStart(sio->siocnt)) {
-			_startTransfer(sio);
+		if (GBASIONormalIsStart(value) &&
+		    (!GBASIONormalIsStart(oldSiocnt) ||
+		     (GBASIONormalIsSc(value) && !GBASIONormalIsSc(oldSiocnt)))) {
+			startNormalTransfer = true;
 		}
 		break;
 	default:
@@ -236,6 +235,22 @@ void GBASIOWriteSIOCNT(struct GBASIO* sio, uint16_t value) {
 		}
 	}
 	sio->siocnt = value;
+
+	if (startMultiTransfer) {
+		if (!id) {
+			sio->p->memory.io[GBA_REG(SIOMULTI0)] = 0xFFFF;
+			sio->p->memory.io[GBA_REG(SIOMULTI1)] = 0xFFFF;
+			sio->p->memory.io[GBA_REG(SIOMULTI2)] = 0xFFFF;
+			sio->p->memory.io[GBA_REG(SIOMULTI3)] = 0xFFFF;
+			sio->rcnt = GBASIORegisterRCNTClearSc(sio->rcnt);
+			_startTransfer(sio);
+		} else if (sio->driver && sio->driver->handlesMode && sio->driver->handlesMode(sio->driver, sio->mode)) {
+			// A link driver schedules each participant's transfer completion.
+			_startTransfer(sio);
+		}
+	} else if (startNormalTransfer) {
+		_startTransfer(sio);
+	}
 }
 
 uint16_t GBASIOWriteRegister(struct GBASIO* sio, uint32_t address, uint16_t value) {
